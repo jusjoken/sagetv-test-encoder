@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>sagetv-test-encoder</Name>
+  <Repository>ghcr.io/jusjoken/sagetv-test-encoder:latest</Repository>
+  <Registry>https://github.com/jusjoken/sagetv-test-encoder/pkgs/container/sagetv-test-encoder</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/jusjoken/sagetv-test-encoder/issues</Support>
+  <Project>https://github.com/jusjoken/sagetv-test-encoder</Project>
+  <Overview>Synthetic SageTV network encoder for testing recordings without tuner hardware. Each port is one simulated tuner; FFmpeg writes a test pattern with silent audio into the file SageTV asks for. Mount the recording share at the SAME container path SageTV uses (default /var/tv), or use MAPPINGS to translate SageTV-side paths. In SageTV: set network_encoder_discovery=false and add the encoder manually as [unraid-ip]:[port]. Run as the same user as SageTV (Extra Parameters --user PUID:PGID).</Overview>
+  <Category>MediaServer:Video Tools:Utilities</Category>
+  <Icon>https://raw.githubusercontent.com/OpenSageTV/sagetv-docker/master/sagetv.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <Config Name="Tuner port 1" Target="9000" Default="9000" Mode="tcp" Description="First simulated tuner (must equal the first entry in PORTS)" Type="Port" Display="always" Required="true" Mask="false">9000</Config>
+  <Config Name="Tuner port 2" Target="9001" Default="9001" Mode="tcp" Description="Second simulated tuner (must equal the second entry in PORTS)" Type="Port" Display="always" Required="false" Mask="false">9001</Config>
+  <Config Name="Recording directory" Target="/var/tv" Default="/mnt/user/sagetest/recordings" Mode="rw" Description="SageTV's recording directory. Use the same container path SageTV uses so START paths resolve without mapping." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/sagetest/recordings</Config>
+  <Config Name="PORTS" Target="PORTS" Default="9000,9001" Mode="" Description="Comma-separated listening ports; one simulated tuner per port." Type="Variable" Display="always" Required="true" Mask="false">9000,9001</Config>
+  <Config Name="RECORDING_DIR" Target="RECORDING_DIR" Default="/var/tv" Mode="" Description="Container path of the recording directory (the permitted root for START paths)." Type="Variable" Display="advanced" Required="true" Mask="false">/var/tv</Config>
+  <Config Name="MAPPINGS" Target="MAPPINGS" Default="" Mode="" Description="Optional; semicolon-separated prefix=dir entries that rewrite SageTV-side paths, e.g. \\unraid\sagetest\recordings-vm=/var/tv-vm (mount that directory too)." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="FAIL_AFTER" Target="FAIL_AFTER" Default="0" Mode="" Description="Seconds into a recording to simulate a tuner failure (file stops growing). 0 = never." Type="Variable" Display="advanced" Required="false" Mask="false">0</Config>
+  <Config Name="FAIL_EVERY" Target="FAIL_EVERY" Default="1" Mode="" Description="Only fail every n-th recording per tuner." Type="Variable" Display="advanced" Required="false" Mask="false">1</Config>
+</Container>

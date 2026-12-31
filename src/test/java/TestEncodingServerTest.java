@@ -9,6 +9,8 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.concurrent.TimeUnit;
 import org.testng.annotations.Test;
 
@@ -109,6 +111,100 @@ public class TestEncodingServerTest {
       assertFalse(Files.exists(output));
       assertEquals(command(server.port(), "VERSION", "STOP"), "OK");
     } finally {
+      Files.deleteIfExists(dir);
+    }
+  }
+
+  private static Thread listen(TestEncodingServer server) {
+    Thread listener = new Thread(() -> {
+      try {
+        server.serve();
+      } catch (IOException e) {
+        throw new RuntimeException(e);
+      }
+    });
+    listener.setDaemon(true);
+    listener.start();
+    return listener;
+  }
+
+  private static String probeFormat(Path file) throws Exception {
+    Process probe = new ProcessBuilder("ffprobe", "-v", "error", "-show_entries", "format=format_name",
+        "-of", "csv=p=0", file.toString()).redirectErrorStream(true).start();
+    assertTrue(probe.waitFor(10, TimeUnit.SECONDS));
+    try (BufferedReader in = new BufferedReader(new InputStreamReader(probe.getInputStream(), StandardCharsets.UTF_8))) {
+      return in.lines().reduce("", (a, b) -> a + b).trim();
+    }
+  }
+
+  private long waitForGrowth(int port, String requestedPath, long above) throws Exception {
+    long size = 0;
+    for (int i = 0; i < 50 && size <= above; i++) {
+      Thread.sleep(200);
+      size = Long.parseLong(command(port, "VERSION", "GET_FILE_SIZE " + requestedPath));
+    }
+    assertTrue(size > above, "Synthetic recording did not grow past " + above);
+    return size;
+  }
+
+  @Test
+  public void mapsWindowsPathsAndWritesTransportStreams() throws Exception {
+    Path dir = Files.createTempDirectory("sage-test-encoder-map-");
+    Path mapped = Files.createDirectories(dir.resolve("vm"));
+    Path output = mapped.resolve("Show-1234-0.ts");
+    String prefix = "\\\\unraid\\sagetest\\recordings-vm";
+    TestEncodingServer.PathMapping mapping = new TestEncodingServer.PathMapping(prefix, mapped);
+    assertEquals(mapping.apply("\\\\UNRAID\\sagetest\\recordings-vm\\Show-1234-0.ts"), output);
+    assertNull(mapping.apply(prefix + "\\..\\escape.ts"));
+    assertNull(mapping.apply("D:\\other\\Show.ts"));
+    try (TestEncodingServer server = new TestEncodingServer("127.0.0.1", 0, dir,
+        Collections.singletonList(mapping), "ffmpeg", 0, 1)) {
+      listen(server);
+      int port = server.port();
+      String requested = prefix + "\\Show-1234-0.ts";
+      assertTrue(command(port, "VERSION", "START device|1|0|D:\\Recordings\\x.ts|Great").startsWith("ERROR "));
+      assertEquals(command(port, "VERSION", "START device|1|0|" + requested + "|Great"), "OK");
+      long size = waitForGrowth(port, requested, 0);
+      assertEquals(command(port, "VERSION", "GET_FILE_SIZE " + output), Long.toString(Files.size(output)));
+      assertTrue(size > 0);
+      assertEquals(command(port, "VERSION", "STOP"), "OK");
+      assertEquals(probeFormat(output), "mpegts");
+    } finally {
+      Files.deleteIfExists(output);
+      Files.deleteIfExists(mapped);
+      Files.deleteIfExists(dir);
+    }
+  }
+
+  @Test
+  public void simulatesTunerFailure() throws Exception {
+    Path dir = Files.createTempDirectory("sage-test-encoder-fail-");
+    Path first = dir.resolve("first.mpg");
+    Path second = dir.resolve("second.mpg");
+    try (TestEncodingServer server = new TestEncodingServer("127.0.0.1", 0, dir,
+        Collections.<TestEncodingServer.PathMapping>emptyList(), "ffmpeg", 2, 2)) {
+      listen(server);
+      int port = server.port();
+      // First recording is not affected (--fail-every 2).
+      assertEquals(command(port, "VERSION", "START device|1|0|" + first + "|Great"), "OK");
+      waitForGrowth(port, first.toString(), 0);
+      Thread.sleep(2500);
+      long before = Long.parseLong(command(port, "VERSION", "GET_FILE_SIZE " + first));
+      Thread.sleep(1000);
+      assertTrue(Long.parseLong(command(port, "VERSION", "GET_FILE_SIZE " + first)) > before, "first recording should keep growing");
+      assertEquals(command(port, "VERSION", "STOP"), "OK");
+      // Second recording fails after 2 seconds: size freezes but the encoder keeps answering.
+      assertEquals(command(port, "VERSION", "START device|1|0|" + second + "|Great"), "OK");
+      waitForGrowth(port, second.toString(), 0);
+      Thread.sleep(3000);
+      long frozen = Long.parseLong(command(port, "VERSION", "GET_FILE_SIZE " + second));
+      Thread.sleep(1500);
+      assertEquals(Long.parseLong(command(port, "VERSION", "GET_FILE_SIZE " + second)), frozen, "size should be frozen after failure");
+      assertEquals(command(port, "VERSION", "STOP"), "OK");
+      assertTrue(Files.size(second) > 0);
+    } finally {
+      Files.deleteIfExists(first);
+      Files.deleteIfExists(second);
       Files.deleteIfExists(dir);
     }
   }
